@@ -1,0 +1,205 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ---------- STAGE 1: LINT ----------
+  # Runs first and fastest — no point running slow tests on code that
+  # already fails basic style rules.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run Checkstyle
+        run: mvn checkstyle:check -B
+        # Fails the whole pipeline here if style rules are violated —
+        # nothing downstream even runs.
+
+  # ---------- STAGE 2: TEST + COVERAGE GATE ----------
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run tests with coverage
+        run: mvn test jacoco:report -B
+
+      - name: Enforce coverage threshold
+        run: mvn jacoco:check -B
+        # pom.xml sets this to 60% line coverage minimum.
+        # Build fails here if coverage regresses below that.
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-report
+          path: target/site/jacoco/
+
+      - name: Build jar
+        run: mvn package -DskipTests -B
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-jar
+          path: target/*.jar
+
+  # ---------- STAGE 3: CONTAINERIZE ----------
+  build-image:
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=
+            type=raw,value=latest
+
+      - name: Build image (load locally for scanning, don't push yet)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+
+      - name: Save image for next job
+        run: docker save $(echo "${{ steps.meta.outputs.tags }}" | head -n1) -o image.tar
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: image.tar
+
+  # ---------- STAGE 4: SECURITY SCAN ----------
+  # Scans the built image for known CVEs before it's allowed to be pushed.
+  # This is the gate that stops a vulnerable base image or dependency
+  # from ever reaching the registry.
+  security-scan:
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+
+      - name: Load image
+        run: docker load -i image.tar
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          input: image.tar
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+        # exit-code 1 means: fail the pipeline if any CRITICAL/HIGH CVE
+        # with a known fix is found. Unfixed ones are noted but don't block —
+        # you can't patch what has no patch yet.
+
+  # ---------- STAGE 5: PUSH (only after the scan passes) ----------
+  push-image:
+    needs: security-scan
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=
+            type=raw,value=latest
+
+      - name: Build and push image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+
+  # ---------- STAGE 6: DEPLOY ----------
+  deploy:
+    needs: push-image
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to Kubernetes
+        run: |
+          echo "This is where you'd run: kubectl apply -f k8s/"
+          echo "Wire this up once you have a real cluster + kubeconfig secret."
+        # Real version, once you have a cluster:
+        #
+        # - name: Set up kubectl
+        #   uses: azure/setup-kubectl@v4
+        #
+        # - name: Configure kubeconfig
+        #   run: echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > kubeconfig.yaml
+        #
+        # - name: Apply manifests
+        #   run: kubectl --kubeconfig=kubeconfig.yaml apply -f k8s/

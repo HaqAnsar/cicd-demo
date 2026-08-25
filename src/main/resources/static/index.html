@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CI/CD Demo</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #171a23;
+    --accent: #5b8cff;
+    --accent-soft: rgba(91,140,255,0.15);
+    --text: #e7e9ee;
+    --muted: #8a8f9c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at top, #1a1d29, #0f1117 60%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--text);
+  }
+  .card {
+    width: min(480px, 90vw);
+    background: var(--card);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 16px;
+    padding: 32px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 16px;
+  }
+  .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #3ddc84;
+    box-shadow: 0 0 8px #3ddc84;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 22px;
+  }
+  p.sub {
+    margin: 0 0 24px;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  input {
+    flex: 1;
+    background: #0f1117;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+  input:focus { border-color: var(--accent); }
+  button {
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.1); }
+  .result {
+    background: #0f1117;
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 10px;
+    padding: 16px;
+    font-size: 15px;
+    min-height: 20px;
+  }
+  .footer {
+    margin-top: 20px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .footer span.version {
+    font-family: ui-monospace, monospace;
+    color: var(--accent);
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge"><span class="dot"></span> DEPLOYED VIA CI/CD PIPELINE</div>
+    <h1>CI/CD Demo App</h1>
+    <p class="sub">Spring Boot &rarr; GitHub Actions &rarr; Docker &rarr; Kubernetes. This page hits the live API below.</p>
+
+    <div class="row">
+      <input id="nameInput" type="text" placeholder="Enter a name" value="Ansar" />
+      <button onclick="greet()">Greet</button>
+    </div>
+
+    <div class="result" id="result">Click "Greet" to call /api/greeting</div>
+
+    <div class="footer">
+      <span>Build status: <strong style="color:#3ddc84">live</strong></span>
+      <span class="version" id="version">loading version...</span>
+    </div>
+  </div>
+
+<script>
+  async function greet() {
+    const name = document.getElementById('nameInput').value || 'World';
+    const resultEl = document.getElementById('result');
+    resultEl.textContent = 'Loading...';
+    try {
+      const res = await fetch('/api/greeting?name=' + encodeURIComponent(name));
+      const text = await res.text();
+      resultEl.textContent = text;
+    } catch (e) {
+      resultEl.textContent = 'Error calling API';
+    }
+  }
+
+  async function loadVersion() {
+    try {
+      const res = await fetch('/api/version');
+      const text = await res.text();
+      document.getElementById('version').textContent = text;
+    } catch (e) {
+      document.getElementById('version').textContent = 'unknown';
+    }
+  }
+
+  loadVersion();
+</script>
+</body>
+</html>
