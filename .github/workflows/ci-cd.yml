@@ -134,7 +134,7 @@ jobs:
         run: docker load -i image.tar
 
       - name: Run Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           input: image.tar
           format: table
@@ -202,4 +202,5 @@ jobs:
         #   run: echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > kubeconfig.yaml
         #
         # - name: Apply manifests
+        # fix trivy action version'
         #   run: kubectl --kubeconfig=kubeconfig.yaml apply -f k8s/
